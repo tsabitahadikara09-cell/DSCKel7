@@ -1,283 +1,132 @@
-
 from pathlib import Path
 import pandas as pd
 from PIL import Image
 
-# =========================================================
-# CLASS CONFIGURATION
-# =========================================================
-
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CLASS_CODES = ["MEL", "NV", "BKL"]
-
 CLASS_NAMES = {
     "MEL": "Melanoma",
-    ""NV": "Melanocytic Nevus",
-    ""BKL": "Benign Keratosis",
+    "NV": "Melanocytic Nevus",
+    "BKL": "Benign Keratosis",
 }
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp"}
 
-# =========================================================
-# PROJECT PATH
-# =========================================================
+def find_image_dir():
+    candidates = [
+        PROJECT_ROOT / "dataset" / "images",
+        PROJECT_ROOT / "dataset",
+        PROJECT_ROOT / "images",
+        PROJECT_ROOT / "ISIC2018_Task3_Training_Input",
+        PROJECT_ROOT / "Training_Input",
+    ]
+    for folder in candidates:
+        if folder.exists() and any(
+            p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS
+            for p in folder.rglob("*")
+        ):
+            return folder
+    return candidates[0]
 
-# Folder modules -> folder Streamlit -> folder DSC FP
-PROJECT_DIR = Path(__file__).resolve().parents[2]
-DATA_ROOT = PROJECT_DIR.parent
-
-
-def get_dataset_paths():
-
-    image_dir = DATA_ROOT / "ISIC2018_Task3_Training_Input"
-
-    gt_dir = DATA_ROOT / "ISIC2018_Task3_Training_GroundTruth"
-
-    return image_dir, gt_dir
-
-
-# =========================================================
-# FIND IMAGE FILES
-# =========================================================
-
-def discover_images(image_folder):
-
-    image_folder = Path(image_folder)
-
-    extensions = {".jpg", ".jpeg", ".png"}
-
-    files = []
-
-    if not image_folder.exists():
-        return files
-
-    for file in image_folder.iterdir():
-
-        if file.is_file() and file.suffix.lower() in extensions:
-            files.append(file)
-
-    return files
-
-
-# =========================================================
-# FIND VALID GROUND TRUTH CSV
-# =========================================================
-
-def find_ground_truth_csv(search_roots):
-
-    required_classes = {"MEL", "NV", "BKL"}
-
-    candidates = []
-
-    for root in search_roots:
-
-        root = Path(root)
-
-        if not root.exists():
-            continue
-
-        # Cari CSV di dalam folder secara recursive
-        candidates.extend(root.rglob("*.csv"))
-
-    # Hindari file duplikat
-    candidates = list(set(candidates))
-
-    for csv_file in candidates:
-
+def find_ground_truth_csv():
+    preferred = [
+        PROJECT_ROOT / "ISIC2018_Task3_Training_GroundTruth.csv",
+        PROJECT_ROOT / "ISIC2018_Task3_Validation_GroundTruth.csv",
+        PROJECT_ROOT / "dataset" / "metadata.csv",
+    ]
+    for path in preferred:
+        if path.exists():
+            return path
+    for path in PROJECT_ROOT.rglob("*.csv"):
         try:
-
-            df = pd.read_csv(csv_file, nrows=5)
-
-            columns = set(df.columns)
-
-            # CSV harus memiliki kolom kelas MEL, NV, dan BKL
-            if required_classes.issubset(columns):
-
-                # Harus ada kolom identitas gambar
-                possible_image_columns = {
-                    "image",
-                    "image_id",
-                    "image_name",
-                    "filename"
-                }
-
-                if columns.intersection(possible_image_columns):
-
-                    return csv_file
-
+            cols = set(pd.read_csv(path, nrows=2).columns)
+            if {"MEL", "NV", "BKL"}.issubset(cols):
+                return path
         except Exception:
-            continue
-
+            pass
     return None
 
+IMAGE_DIR = find_image_dir()
+CSV_PATH = find_ground_truth_csv()
 
-# =========================================================
-# LOAD DATASET
-# =========================================================
+def _find_id_column(columns):
+    for name in ("image", "image_id", "image_name", "filename", "file_name"):
+        if name in columns:
+            return name
+    return None
 
-def load_dataset_index(image_folder=None, csv_path=None):
+def load_dataset_index(image_dir=None, csv_path=None):
+    image_dir = Path(image_dir) if image_dir else find_image_dir()
+    csv_path = Path(csv_path) if csv_path else find_ground_truth_csv()
 
-    default_image_dir, default_gt_dir = get_dataset_paths()
+    if csv_path is None or not csv_path.exists():
+        return pd.DataFrame(columns=["image_id", "label", "class_name", "path"]), \
+            "CSV Ground Truth tidak ditemukan. Letakkan CSV ISIC Task 3 di root repository."
 
-    if image_folder is None:
-        image_folder = default_image_dir
+    labels = pd.read_csv(csv_path)
+    id_col = _find_id_column(labels.columns)
+    if id_col is None:
+        return pd.DataFrame(columns=["image_id", "label", "class_name", "path"]), \
+            f"Kolom ID gambar tidak ditemukan. Kolom CSV: {list(labels.columns)}"
 
-    image_folder = Path(image_folder)
-
-    if not image_folder.exists():
-
-        raise FileNotFoundError(
-            f"Folder gambar tidak ditemukan:\n{image_folder}"
-        )
-
-    # Jika CSV tidak ditentukan, cari otomatis
-    if csv_path is None:
-
-        csv_path = find_ground_truth_csv([
-            default_gt_dir,
-            DATA_ROOT,
-            PROJECT_DIR
-        ])
-
-    if csv_path is None:
-
-        raise FileNotFoundError(
-            "CSV Ground Truth yang memiliki label "
-            "MEL, NV, dan BKL tidak ditemukan."
-        )
-
-    csv_path = Path(csv_path)
-
-    if not csv_path.exists():
-
-        raise FileNotFoundError(
-            f"CSV Ground Truth tidak ditemukan:\n{csv_path}"
-        )
-
-    # Baca CSV
-    label_df = pd.read_csv(csv_path)
-
-    # Deteksi kolom ID gambar
-    image_column = None
-
-    for column in ["image", "image_id", "image_name", "filename"]:
-
-        if column in label_df.columns:
-
-            image_column = column
-            break
-
-    if image_column is None:
-
-        raise ValueError(
-            "Kolom nama gambar tidak ditemukan dalam CSV."
-        )
-
-    # Pastikan kelas tersedia
-    missing_classes = [
-        class_code
-        for class_code in CLASS_CODES
-        if class_code not in label_df.columns
-    ]
-
-    if missing_classes:
-
-        raise ValueError(
-            f"Label kelas tidak ditemukan: {missing_classes}"
-        )
-
-    # Mapping gambar berdasarkan ID
-    image_files = discover_images(image_folder)
+    missing = [c for c in CLASS_CODES if c not in labels.columns]
+    if missing:
+        return pd.DataFrame(columns=["image_id", "label", "class_name", "path"]), \
+            f"Kolom kelas tidak lengkap: {missing}. Pastikan memakai ISIC 2018 Task 3 GroundTruth."
 
     image_map = {}
-
-    for path in image_files:
-
-        image_id = path.stem
-
-        image_map[image_id] = str(path)
+    if image_dir.exists():
+        for p in image_dir.rglob("*"):
+            if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS:
+                image_map[p.stem] = str(p)
 
     rows = []
-
-    # =====================================================
-    # MATCH IMAGE WITH LABEL
-    # =====================================================
-
-    for _, row in label_df.iterrows():
-
-        image_id = str(row[image_column])
-
-        if image_id not in image_map:
-            continue
-
-        # Ambil label MEL, NV, BKL
-        active_classes = []
-
-        for class_code in CLASS_CODES:
-
+    for _, row in labels.iterrows():
+        image_id = str(row[id_col]).strip()
+        active = []
+        for code in CLASS_CODES:
             try:
-
-                if float(row[class_code]) == 1:
-                    active_classes.append(class_code)
-
-            except (ValueError, TypeError):
+                if float(row[code]) == 1.0:
+                    active.append(code)
+            except (TypeError, ValueError):
                 continue
-
-        # Hanya ambil gambar yang mempunyai tepat satu
-        # label aktif di antara 3 kelas yang dipilih
-        if len(active_classes) != 1:
+        # Dataset proyek ini hanya memakai tiga kelas: MEL, NV, BKL.
+        if len(active) != 1:
             continue
-
-        label = active_classes[0]
-
+        code = active[0]
         rows.append({
             "image_id": image_id,
-            "path": image_map[image_id],
-            "label": label,
-            "class_name": CLASS_NAMES[label]
+            "label": code,
+            "class_name": CLASS_NAMES[code],
+            "path": image_map.get(image_id, ""),
         })
 
-    dataset = pd.DataFrame(rows)
-
-    if dataset.empty:
-
-        raise ValueError(
-            "Tidak ada gambar yang berhasil dicocokkan "
-            "dengan label MEL, NV, atau BKL.\n"
-            "Periksa format CSV dan nama file gambar."
+    df = pd.DataFrame(rows, columns=["image_id", "label", "class_name", "path"])
+    if df.empty:
+        return df, "Tidak ada baris berlabel MEL/NV/BKL yang ditemukan di CSV."
+    valid_count = int(df["path"].astype(bool).sum())
+    if valid_count == 0:
+        return df, (
+            f"CSV terbaca ({len(df)} metadata berlabel), tetapi tidak ada file gambar ditemukan. "
+            f"Folder yang diperiksa: {image_dir}. Upload file JPG/PNG ISIC ke folder dataset/images."
         )
-
-    return dataset
-
-
-# =========================================================
-# CLASS SUMMARY
-# =========================================================
+    df = df[df["path"].astype(bool)].reset_index(drop=True)
+    return df, None
 
 def class_summary(df):
-
+    if df is None or df.empty:
+        return {c: 0 for c in CLASS_CODES}
     counts = df["label"].value_counts()
+    return {c: int(counts.get(c, 0)) for c in CLASS_CODES}
 
-    result = {}
-
-    for class_code in CLASS_CODES:
-
-        result[class_code] = int(
-            counts.get(class_code, 0)
-        )
-
-    return result
-
-
-# =========================================================
-# SAMPLE IMAGE
-# =========================================================
-
-def sample_image(path):
-
+def sample_image(df, label):
+    if df is None or df.empty:
+        return None, None
+    subset = df[(df["label"] == label) & (df["path"].astype(bool))]
+    if subset.empty:
+        return None, None
+    row = subset.iloc[0]
     try:
-
-        image = Image.open(path).convert("RGB")
-
-        return image
-
+        with Image.open(row["path"]) as im:
+            return im.convert("RGB"), row["image_id"]
     except Exception:
-
-        return None
+        return None, None
