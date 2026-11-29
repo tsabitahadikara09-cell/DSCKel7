@@ -1,8 +1,8 @@
-streamlit
-pandas
-numpy
-Pillow
-matplotlib
-opencv-python-headless
-scikit-learn
-tensorflow
+streamlit==1.41.1
+pandas==2.2.3
+numpy==1.26.4
+Pillow==10.4.0
+matplotlib==3.8.4
+opencv-python-headless==4.10.0.84
+scikit-learn==1.5.2
+tensorflow==2.16.1
