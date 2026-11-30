@@ -1,8 +1,8 @@
-streamlit>=1.36
-pandas>=2.1
-numpy>=1.26
-Pillow>=10.0
-plotly>=5.20
-scikit-learn>=1.4
-torch>=2.2
-torchvision>=0.17
+streamlit==1.41.1
+pandas==2.2.3
+numpy==1.26.4
+Pillow==10.4.0
+matplotlib==3.8.4
+opencv-python-headless==4.10.0.84
+scikit-learn==1.5.2
+tensorflow==2.16.1
